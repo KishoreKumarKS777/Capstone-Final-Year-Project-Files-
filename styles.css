@@ -1,0 +1,271 @@
+/* =============================================================================
+   MedVision - Professional + Vibrant Radiology UI
+   2025–2026 modern dark professional style
+============================================================================= */
+
+:root {
+  --bg-main:          #0b0f19;
+  --bg-surface:       #111827;
+  --bg-surface-hover: #1f2937;
+  --bg-card:          #172033;
+  --border:           #2d3748;
+  --border-strong:    #4a5568;
+
+  --text-primary:     #f3f4f6;
+  --text-secondary:   #9ca3af;
+  --text-dim:         #6b7280;
+
+  --accent-blue:      #5eead4;       /* cyan-400 – vibrant but readable */
+  --accent-blue-dark: #2dd4bf;
+  --accent-violet:    #c084fc;       /* purple/violet for heatmaps & attention */
+  --accent-green:     #34d399;       /* confirmation / success */
+  --accent-yellow:    #fbbf24;
+  --accent-red:       #f87171;
+
+  --shadow-sm:        0 2px 8px rgba(0,0,0,0.35);
+  --shadow-md:        0 8px 24px rgba(0,0,0,0.45);
+  --shadow-glow:      0 0 18px rgba(94,234,212,0.35);
+
+  --radius-sm:        8px;
+  --radius:           12px;
+  --radius-lg:        16px;
+
+  --transition:       all 0.22s ease;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  height: 100%;
+}
+
+body {
+  background: var(--bg-main);
+  color: var(--text-primary);
+  font-family: "Inter", system-ui, -apple-system, BlinkMacOSystemFont, sans-serif;
+  line-height: 1.6;
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* ============================================================================
+   Layout & Container
+============================================================================= */
+.container {
+  max-width: 1080px;
+  margin: 2.5rem auto;
+  padding: 0 1.5rem;
+}
+
+/* ============================================================================
+   Typography
+============================================================================= */
+h1 {
+  font-size: 2.5rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  background: linear-gradient(90deg, #a5f3fc, #c084fc, #f472b6);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  text-align: center;
+  margin: 0 0 2.5rem;
+  padding-bottom: 0.4rem;
+}
+
+h2 {
+  font-size: 1.5rem;
+  font-weight: 600;
+  color: var(--accent-blue);
+  margin: 0 0 1.25rem;
+}
+
+h3 {
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 0.85rem;
+}
+
+/* ============================================================================
+   Cards
+============================================================================= */
+.card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1.8rem 2rem;
+  margin-bottom: 1.75rem;
+  box-shadow: var(--shadow-md);
+  transition: var(--transition);
+}
+
+.card:hover {
+  transform: translateY(-4px);
+  box-shadow: var(--shadow-glow), var(--shadow-md);
+  border-color: var(--accent-blue-dark);
+}
+
+/* ============================================================================
+   Form Elements
+============================================================================= */
+label {
+  display: block;
+  font-size: 0.95rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+  margin-bottom: 0.55rem;
+}
+
+input[type="file"],
+select,
+input[type="text"],
+textarea {
+  width: 100%;
+  padding: 0.8rem 1.1rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: 1rem;
+  transition: var(--transition);
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  outline: none;
+  border-color: var(--accent-blue);
+  box-shadow: 0 0 0 3px rgba(94, 234, 212, 0.22);
+  background: var(--bg-surface-hover);
+}
+
+textarea {
+  min-height: 110px;
+  resize: vertical;
+}
+
+/* ============================================================================
+   Buttons
+============================================================================= */
+button {
+  background: linear-gradient(135deg, var(--accent-blue), #14b8a6);
+  color: #0f172a;
+  font-weight: 600;
+  font-size: 1.05rem;
+  padding: 0.9rem 2rem;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  box-shadow: var(--shadow-sm), var(--shadow-glow);
+  transition: var(--transition);
+}
+
+button:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 28px rgba(94,234,212,0.4);
+  background: linear-gradient(135deg, #67e8f9, #2dd4bf);
+}
+
+button:active {
+  transform: translateY(0);
+  box-shadow: var(--shadow-sm);
+}
+
+/* ============================================================================
+   Results & Visuals
+============================================================================= */
+#results img#heatmap,
+img.heatmap {
+  width: 100%;
+  max-width: 720px;
+  border-radius: var(--radius);
+  border: 1px solid #1e293b;
+  background: #000;
+  margin: 1.4rem 0 1.8rem;
+  box-shadow: inset 0 0 20px rgba(0,0,0,0.9), var(--shadow-md);
+  filter: contrast(1.12) saturate(1.08);
+  display: block;
+}
+
+#preds {
+  background: #0f172a;
+  border-left: 5px solid var(--accent-violet);
+  padding: 1.4rem 1.6rem;
+  border-radius: var(--radius-sm);
+  font-family: "JetBrains Mono", "Fira Code", "SF Mono", monospace;
+  font-size: 1.02rem;
+  line-height: 1.65;
+  margin: 1.2rem 0 1.8rem;
+  color: #e2e8f0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+#preds strong {
+  color: var(--accent-blue);
+  font-weight: 700;
+}
+
+/* ============================================================================
+   Report / JSON view
+============================================================================= */
+#reportJson {
+  background: #0f172a;
+  padding: 1.4rem;
+  border-radius: var(--radius-sm);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.96rem;
+  line-height: 1.7;
+  color: #cbd5e1;
+  overflow-x: auto;
+  border: 1px solid #1e293b;
+}
+
+/* ============================================================================
+   Scrollbar (modern dark style)
+============================================================================= */
+::-webkit-scrollbar {
+  width: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0f172a;
+}
+
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(#5eead4, #c084fc);
+  border-radius: 5px;
+  border: 2px solid #0f172a;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(#67e8f9, #d8b4fe);
+}
+
+/* ============================================================================
+   Responsive adjustments
+============================================================================= */
+@media (max-width: 768px) {
+  .container {
+    padding: 0 1rem;
+    margin: 1.8rem auto;
+  }
+
+  h1 {
+    font-size: 2.1rem;
+  }
+
+  .card {
+    padding: 1.5rem 1.4rem;
+  }
+
+  button {
+    width: 100%;
+    padding: 1rem;
+  }
+}

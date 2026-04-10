@@ -1,0 +1,60 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1"/>
+    <title>MedVision</title>
+    <link rel="stylesheet" href="/static/styles.css"/>
+  </head>
+  <body>
+    <div class="container">
+      <h1>MedVision</h1>
+      
+      <section class="card">
+        <h2>1) Upload Images (3 Required)</h2>
+        <label>Image 1:</label>
+        <input type="file" id="file1" accept="image/*"/>
+        <label>Image 2:</label>
+        <input type="file" id="file2" accept="image/*"/>
+        <label>Image 3:</label>
+        <input type="file" id="file3" accept="image/*"/>
+        <select id="modality">
+          <option value="">Select modality:</option>
+          <option>X-ray</option>
+          <option>MRI</option>
+          <option>CT</option>
+        </select>
+        <button id="btnPredict">Analyze</button>
+      </section>
+
+  <section class="card" id="results" style="display:none;">
+  <h2>2) AI Suggestion with Evidence</h2>
+  <div id="heatmaps" style="margin-bottom: 20px;"></div>
+  <div id="preds"></div>   <!-- This will now contain rich cards -->
+  </section>
+
+      <section class="card" id="review" style="display:none;">
+        <h2>3) Doctor Review</h2>
+        <label>Accept/Correct Label:</label>
+        <input id="accepted" placeholder="e.g., pneumonia"/>
+        <label>Severity:</label>
+        <select id="severity">
+          <option value="">—</option>
+          <option>mild</option>
+          <option>moderate</option>
+          <option>severe</option>
+        </select>
+        <label>Notes (optional):</label>
+        <textarea id="notes" rows="3"></textarea>
+        <button id="btnSubmit">Submit Feedback</button>
+      </section>
+
+      <section class="card" id="report" style="display:none;">
+        <h2>4) Report</h2>
+        <pre id="reportJson"></pre>
+      </section>
+    </div>
+
+    <script src="/static/app.js"></script>
+  </body>
+</html>

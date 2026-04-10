@@ -1,0 +1,553 @@
+This file is a merged representation of the entire codebase, combined into a single document by Repomix.
+
+<file_summary>
+This section contains a summary of this file.
+
+<purpose>
+This file contains a packed representation of the entire repository's contents.
+It is designed to be easily consumable by AI systems for analysis, code review,
+or other automated processes.
+</purpose>
+
+<file_format>
+The content is organized as follows:
+1. This summary section
+2. Repository information
+3. Directory structure
+4. Repository files (if enabled)
+5. Multiple file entries, each consisting of:
+  - File path as an attribute
+  - Full contents of the file
+</file_format>
+
+<usage_guidelines>
+- This file should be treated as read-only. Any changes should be made to the
+  original repository files, not this packed version.
+- When processing this file, use the file path to distinguish
+  between different files in the repository.
+- Be aware that this file may contain sensitive information. Handle it with
+  the same level of security as you would the original repository.
+</usage_guidelines>
+
+<notes>
+- Some files may have been excluded based on .gitignore rules and Repomix's configuration
+- Binary files are not included in this packed representation. Please refer to the Repository Structure section for a complete list of file paths, including binary files
+- Files matching patterns in .gitignore are excluded
+- Files matching default ignore patterns are excluded
+- Files are sorted by Git change count (files with more changes are at the bottom)
+</notes>
+
+</file_summary>
+
+<directory_structure>
+backend/__init__.py
+backend/app.py
+backend/ml/gradcam.py
+backend/ml/model.py
+backend/requirements.txt
+backend/schemas.py
+backend/storage.py
+frontend/app.js
+frontend/index.html
+frontend/styles.css
+README.md
+</directory_structure>
+
+<files>
+This section contains the contents of the repository's files.
+
+<file path="backend/__init__.py">
+# This file marks the 'backend' directory as a Python package.
+# It can be left empty or used for package-level setup if needed.
+</file>
+
+<file path="backend/app.py">
+import os, io, uuid, json
+from fastapi import FastAPI, UploadFile, File, Form
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from typing import Optional, List
+import torch
+import numpy as np
+import cv2
+
+from .schemas import PredictResponse, Prediction, FeedbackRequest, ReportResponse
+from .storage import init_db, SessionLocal, Case, Feedback
+from .ml.model import load_model, prepare_image, CLASS_NAMES
+from .ml.gradcam import GradCAM
+
+STATIC_DIR = os.environ.get("DOTL_STATIC", "static")
+os.makedirs(STATIC_DIR, exist_ok=True)
+
+app = FastAPI(title="Doctor-in-the-Loop Medical Imaging API")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+init_db()
+from fastapi.responses import FileResponse
+import os
+
+@app.get("/")
+def root():
+    file_path = os.path.join(os.path.dirname(__file__), "static", "index.html")
+    return FileResponse(file_path)
+
+device = "cpu"
+model = load_model(device=device)
+# Use the last conv layer of ResNet18 for Grad-CAM
+target_layer = model.backbone.layer4[-1].conv2
+gradcam = GradCAM(model, target_layer)
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+@app.post("/predict", response_model=PredictResponse)
+async def predict(image: UploadFile = File(...), modality: Optional[str] = Form(None)):
+    # Save image
+    ext = os.path.splitext(image.filename)[1].lower() or ".png"
+    img_id = str(uuid.uuid4())
+    img_path = os.path.join(STATIC_DIR, f"{img_id}{ext}")
+    with open(img_path, "wb") as f:
+        f.write(await image.read())
+
+    # Run model
+    x = prepare_image(img_path)
+    with torch.no_grad():
+        logits = model(x)
+        probs = torch.softmax(logits, dim=1)[0].cpu().numpy()
+
+    # Top-k
+    topk = probs.argsort()[::-1][:3]
+    preds = [Prediction(label=CLASS_NAMES[i], score=float(probs[i])) for i in topk]
+
+    # Grad-CAM heatmap
+    with torch.enable_grad():
+        logits = model(x)
+        class_idx = int(np.argmax(probs))
+        cam = gradcam(logits, class_idx)[0,0].cpu().numpy()  # HxW 0..1
+
+    # Load original for overlay
+    img_bgr = cv2.imread(img_path)
+    cam_resized = cv2.resize(cam, (img_bgr.shape[1], img_bgr.shape[0]))
+    heat = (cam_resized * 255).astype(np.uint8)
+    heat = cv2.applyColorMap(heat, cv2.COLORMAP_JET)
+    overlay = cv2.addWeighted(img_bgr, 0.5, heat, 0.5, 0)
+    heat_path = os.path.join(STATIC_DIR, f"{img_id}_heatmap.jpg")
+    cv2.imwrite(heat_path, overlay)
+
+    # Store case
+    db = SessionLocal()
+    case = Case(image_path=img_path, modality=modality, ai_predictions=[p.model_dump() for p in preds], ai_heatmap_path=heat_path)
+    db.add(case); db.commit()
+    case_id = case.id
+    db.close()
+
+    heat_url = f"/static/{os.path.basename(heat_path)}"
+    return PredictResponse(case_id=case_id, modality=modality, predictions=preds, heatmap_url=heat_url)
+
+@app.post("/feedback")
+async def submit_feedback(payload: FeedbackRequest):
+    db = SessionLocal()
+    fb = Feedback(case_id=payload.case_id, accepted_label=payload.accepted_label, severity=payload.severity, notes=payload.notes)
+    db.add(fb); db.commit()
+    db.close()
+    return {"ok": True, "message": "Feedback stored."}
+
+@app.get("/report/{case_id}", response_model=ReportResponse)
+async def get_report(case_id: str):
+    db = SessionLocal()
+    case = db.query(Case).filter(Case.id == case_id).first()
+    fb = db.query(Feedback).filter(Feedback.case_id == case_id).order_by(Feedback.id.desc()).first()
+    db.close()
+    if not case:
+        return {"case_id": case_id, "image_path": "", "ai": {}, "human": None}
+    ai = {"predictions": case.ai_predictions, "heatmap": f"/static/{os.path.basename(case.ai_heatmap_path)}" if case.ai_heatmap_path else None}
+    human = None
+    if fb:
+        human = {"accepted_label": fb.accepted_label, "severity": fb.severity, "notes": fb.notes, "created_at": fb.created_at}
+    return ReportResponse(case_id=case_id, image_path=f"/static/{os.path.basename(case.image_path)}", ai=ai, human=human)
+
+@app.get("/static/{fname}")
+async def get_static(fname: str):
+    path = os.path.join(STATIC_DIR, fname)
+    return FileResponse(path)
+</file>
+
+<file path="backend/ml/gradcam.py">
+import torch
+import torch.nn.functional as F
+from torch import nn
+import numpy as np
+import cv2
+
+class GradCAM:
+    def __init__(self, model: nn.Module, target_layer: nn.Module):
+        self.model = model
+        self.target_layer = target_layer
+        self.activations = None
+        self.gradients = None
+
+        def fwd_hook(module, inp, out):
+            self.activations = out.detach()
+
+        def bwd_hook(module, grad_in, grad_out):
+            self.gradients = grad_out[0].detach()
+
+        target_layer.register_forward_hook(fwd_hook)
+        target_layer.register_full_backward_hook(bwd_hook)
+
+    def __call__(self, scores, class_idx):
+        # scores: model output logits tensor (B, C)
+        self.model.zero_grad()
+        target = scores[:, class_idx].sum()
+        target.backward(retain_graph=True)
+
+        grads = self.gradients  # (B, C, H, W)
+        acts = self.activations # (B, C, H, W)
+        weights = grads.mean(dim=(2,3), keepdim=True)
+        cam = (weights * acts).sum(dim=1, keepdim=True)  # (B,1,H,W)
+        cam = F.relu(cam)
+        cam = cam - cam.min()
+        if cam.max() > 0:
+            cam = cam / cam.max()
+        return cam  # 0..1
+</file>
+
+<file path="backend/ml/model.py">
+import torch
+import torch.nn as nn
+from torchvision import models, transforms
+from PIL import Image
+import os
+
+CLASS_NAMES = [
+    "normal", "pneumonia", "tuberculosis", "nodule"
+]
+
+class Classifier(nn.Module):
+    def __init__(self, num_classes=len(CLASS_NAMES)):
+        super().__init__()
+        self.backbone = models.resnet18(weights=models.ResNet18_Weights.DEFAULT)
+        in_feats = self.backbone.fc.in_features
+        self.backbone.fc = nn.Linear(in_feats, num_classes)
+
+    def forward(self, x):
+        return self.backbone(x)
+
+preprocess = transforms.Compose([
+    transforms.Resize((224,224)),
+    transforms.ToTensor(),
+    transforms.Normalize(mean=[0.485,0.456,0.406], std=[0.229,0.224,0.225])
+])
+
+def load_model(checkpoint_path=None, device="cpu"):
+    model = Classifier()
+    if checkpoint_path and os.path.exists(checkpoint_path):
+        state = torch.load(checkpoint_path, map_location=device)
+        model.load_state_dict(state)
+    model.to(device).eval()
+    return model
+
+def prepare_image(img_path):
+    img = Image.open(img_path).convert("RGB")
+    return preprocess(img).unsqueeze(0)
+</file>
+
+<file path="backend/requirements.txt">
+fastapi==0.115.0
+uvicorn==0.30.6
+pydantic==2.8.2
+python-multipart==0.0.9
+Pillow==10.4.0
+numpy==1.26.4
+torch==2.3.1
+torchvision==0.18.1
+scikit-learn==1.5.1
+opencv-python==4.10.0.84
+SQLAlchemy==2.0.32
+</file>
+
+<file path="backend/schemas.py">
+from pydantic import BaseModel
+from typing import List, Optional, Dict
+
+class Prediction(BaseModel):
+    label: str
+    score: float
+
+class PredictResponse(BaseModel):
+    case_id: str
+    modality: Optional[str] = None
+    predictions: List[Prediction]
+    heatmap_url: Optional[str] = None
+
+class FeedbackRequest(BaseModel):
+    case_id: str
+    accepted_label: str
+    notes: Optional[str] = None
+    severity: Optional[str] = None  # e.g., 'mild', 'moderate', 'severe'
+
+class ReportResponse(BaseModel):
+    case_id: str
+    image_path: str
+    ai: Dict
+    human: Optional[Dict]
+</file>
+
+<file path="backend/storage.py">
+from sqlalchemy import create_engine, Column, String, Float, Integer, JSON, Text
+from sqlalchemy.orm import declarative_base, sessionmaker
+import os, uuid, json, datetime
+
+Base = declarative_base()
+DB_PATH = os.environ.get("DOTL_DB", "sqlite:///data.db")
+engine = create_engine(DB_PATH, echo=False, future=True)
+SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+
+class Case(Base):
+    __tablename__ = "cases"
+    id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    image_path = Column(String, nullable=False)
+    modality = Column(String, nullable=True)
+    ai_predictions = Column(JSON, nullable=True)
+    ai_heatmap_path = Column(String, nullable=True)
+    created_at = Column(String, default=lambda: datetime.datetime.utcnow().isoformat())
+
+class Feedback(Base):
+    __tablename__ = "feedback"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    case_id = Column(String, nullable=False)
+    accepted_label = Column(String, nullable=False)
+    severity = Column(String, nullable=True)
+    notes = Column(Text, nullable=True)
+    created_at = Column(String, default=lambda: datetime.datetime.utcnow().isoformat())
+
+def init_db():
+    Base.metadata.create_all(bind=engine)
+</file>
+
+<file path="frontend/app.js">
+const API = "http://127.0.0.1:8000";
+let CURRENT_CASE = null;
+
+document.getElementById('btnPredict').addEventListener('click', async () => {
+  const file = document.getElementById('file').files[0];
+  const modality = document.getElementById('modality').value;
+  if(!file){ alert('Choose an image first.'); return; }
+  const fd = new FormData();
+  fd.append('image', file);
+  fd.append('modality', modality);
+
+  const r = await fetch(API + '/predict', { method:'POST', body: fd });
+  const j = await r.json();
+  CURRENT_CASE = j.case_id;
+
+  document.getElementById('results').style.display = 'block';
+  document.getElementById('heatmap').src = API + j.heatmap_url;
+  const predsTxt = j.predictions.map(p => `${p.label}: ${(p.score*100).toFixed(1)}%`).join('\n');
+  document.getElementById('preds').textContent = predsTxt;
+
+  document.getElementById('review').style.display = 'block';
+});
+
+document.getElementById('btnSubmit').addEventListener('click', async () => {
+  const accepted = document.getElementById('accepted').value.trim();
+  if(!accepted){ alert('Please type the accepted/correct label.'); return; }
+  const severity = document.getElementById('severity').value;
+  const notes = document.getElementById('notes').value;
+
+  const payload = { case_id: CURRENT_CASE, accepted_label: accepted, severity, notes };
+  await fetch(API + '/feedback', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)} );
+
+  // Fetch report
+  const r = await fetch(API + '/report/' + CURRENT_CASE);
+  const j = await r.json();
+  document.getElementById('report').style.display = 'block';
+const reportDiv = document.getElementById('reportJson');
+reportDiv.innerHTML = `
+  <div style="font-size:14px; line-height:1.4; color:#ddd; background:#111827; padding:12px; border-radius:10px; border:1px solid #333; max-width:600px;">
+    
+    <h3 style="margin:0 0 2px;">📋 Case Report</h3>
+
+    <div style="margin:1px 0;">
+      <b>Case ID:</b> 
+      <code style="background:#1f2937; padding:2px 5px; border-radius:4px; font-size:12px; color:#10b981;">
+        ${j.case_id}
+      </code>
+    </div>
+
+    <div style="margin:2px 0;">
+      <b>Modality:</b> ${j.modality || "Not specified"}
+    </div>
+
+    <div style="margin:2px 0;">
+      <b>Uploaded Image:</b><br>
+      <img src="${API + j.image_path}" style="max-width:180px; border:1px solid #444; border-radius:6px; margin-top:4px;"/>
+    </div>
+
+    <div style="margin:2px 0;">
+      <h4 style="margin:4px 0;">🤖 AI Predictions</h4>
+      <ul style="margin:0; padding-left:16px; list-style-type:disc;">
+        ${j.ai.predictions.map(p => `
+          <li>${p.label}: ${(p.score*100).toFixed(1)}%</li>
+        `).join("")}
+      </ul>
+      <div style="margin-top:2px;">
+        <b>Heatmap:</b><br>
+        <img src="${API + j.ai.heatmap}" style="max-width:220px; border-radius:6px; margin-top:4px;"/>
+      </div>
+    </div>
+
+    <div style="margin:2px 0;">
+      <h4 style="margin:2px 0;">🩺 Doctor Feedback</h4>
+      ${j.human ? `
+        <ul style="margin:0; padding-left:16px; list-style-type:disc;">
+          <li><b>Accepted Label:</b> ${j.human.accepted_label}</li>
+          <li><b>Severity:</b> ${j.human.severity || "—"}</li>
+          <li><b>Notes:</b> ${j.human.notes || "—"}</li>
+          <li><b>Reviewed At:</b> ${new Date(j.human.created_at).toLocaleString()}</li>
+        </ul>
+      ` : "<div>No feedback yet.</div>"}
+    </div>
+
+  </div>
+`;
+
+});
+</file>
+
+<file path="frontend/index.html">
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1"/>
+    <title>Doctor-in-the-Loop Imaging</title>
+    <link rel="stylesheet" href="styles.css"/>
+  </head>
+  <body>
+    <div class="container">
+      <h1>Doctor‑in‑the‑Loop Medical Imaging</h1>
+
+      <section class="card">
+        <h2>1) Upload Image</h2>
+        <input type="file" id="file" accept="image/*"/>
+        <select id="modality">
+          <option value="">Select modality (optional)</option>
+          <option>X-ray</option>
+          <option>MRI</option>
+          <option>CT</option>
+          <option>Ultrasound</option>
+        </select>
+        <button id="btnPredict">Analyze</button>
+      </section>
+
+      <section class="card" id="results" style="display:none;">
+        <h2>2) AI Suggestion</h2>
+        <img id="heatmap" alt="Heatmap"/>
+        <div id="preds"></div>
+      </section>
+
+      <section class="card" id="review" style="display:none;">
+        <h2>3) Doctor Review</h2>
+        <label>Accept/Correct Label:</label>
+        <input id="accepted" placeholder="e.g., pneumonia"/>
+        <label>Severity (optional):</label>
+        <select id="severity">
+          <option value="">—</option>
+          <option>mild</option>
+          <option>moderate</option>
+          <option>severe</option>
+        </select>
+        <label>Notes (optional):</label>
+        <textarea id="notes" rows="3"></textarea>
+        <button id="btnSubmit">Submit Feedback</button>
+      </section>
+
+      <section class="card" id="report" style="display:none;">
+        <h2>4) Report</h2>
+        <pre id="reportJson"></pre>
+      </section>
+    </div>
+
+    <script src="app.js"></script>
+  </body>
+</html>
+</file>
+
+<file path="frontend/styles.css">
+*{box-sizing:border-box;font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
+body{margin:0;background:#bdc9e0;color:#e6edf3}
+.container{max-width:900px;margin:40px auto;padding:0 16px}
+h1{font-size:28px;margin:0 0 16px}
+.card{background:#0f1629;border:1px solid #1f2a44;border-radius:16px;padding:16px;margin:16px 0;box-shadow:0 4px 16px rgba(0,0,0,.3)}
+button{padding:10px 16px;border:none;border-radius:12px;background:red;color:white;cursor:pointer}
+button:hover{opacity:.9}
+input,select,textarea{width:100%;padding:10px;margin:8px 0;border-radius:12px;border:1px solid #233253;background:#0b1324;color:#e6edf3}
+img{max-width:100%;border-radius:12px;border:1px solid #1f2a44}
+label{display:block;margin-top:8px;color:#aab2c0}
+#preds{margin-top:8px;white-space:pre-wrap;font-family:ui-monospace,Consolas,monospace}
+</file>
+
+<file path="README.md">
+# Doctor-in-the-Loop Medical Imaging (Interactive Human–AI System)
+
+This is a **full project scaffold** for an interactive medical image classification system where a radiologist can **review, correct, and improve** the AI’s predictions.
+
+## Features
+- FastAPI backend
+- `/predict` — returns top-k predictions with confidences + Grad-CAM heatmap
+- `/feedback` — stores corrections from radiologists
+- `/report/{id}` — returns a combined AI + human decision report JSON
+- Lightweight web frontend for upload → view → correct → submit feedback
+- SQLite storage for cases, predictions, and feedback
+- Pluggable PyTorch model (ResNet/ViT). Ships with a ResNet18 example
+
+> **Note:** Model weights are placeholders. Replace the example checkpoint path with your own trained weights, or run training separately and save a checkpoint.
+
+## Quickstart
+
+### 1) Backend
+```bash
+cd backend
+python -m venv .venv && source .venv/bin/activate  # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+uvicorn app:app --reload --port 8000
+```
+
+### 2) Frontend
+Just open `frontend/index.html` in a browser (or serve it with any static server).  
+By default it points to `http://localhost:8000`.
+
+## Project Structure
+```
+doctor_in_the_loop_ai/
+├── backend/
+│   ├── app.py
+│   ├── schemas.py
+│   ├── storage.py
+│   ├── requirements.txt
+│   └── ml/
+│       ├── model.py
+│       └── gradcam.py
+└── frontend/
+    ├── index.html
+    ├── app.js
+    └── styles.css
+```
+
+## Notes
+- **Security/PHI**: This scaffold is for research/education. For clinical use, add authentication, audit logging, PHI handling, and regulatory safeguards.
+- **DG/Generalization**: You can extend training to multi-domain datasets and evaluate out-of-distribution performance to support domain generalization.
+- **Continual Learning**: The `/feedback` endpoint stores corrections which you can use in a periodic fine-tuning job (not included here).
+```
+</file>
+
+</files>
